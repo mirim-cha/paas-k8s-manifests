@@ -13,6 +13,14 @@ spec:
       labels:
         app: web
     spec:
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: DoNotSchedule
+        nodeTaintsPolicy: Honor
+        labelSelector:
+          matchLabels:
+            app: web
       imagePullSecrets:
       - name: ghcr-pull
       containers:
@@ -20,3 +28,11 @@ spec:
         image: ghcr.io/mirim-cha/nginx:1.27
         ports:
         - containerPort: 80
+        volumeMounts:
+        - name: content
+          mountPath: /usr/share/nginx/html
+          readOnly: true
+      volumes:
+      - name: content
+        persistentVolumeClaim:
+          claimName: web-content
