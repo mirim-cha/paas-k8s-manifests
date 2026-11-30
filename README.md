@@ -1,145 +1,265 @@
-# paas-k8s-manifests
-# Kubernetes PaaS 구축 (NHN Cloud)
+# ☸️ Kubernetes PaaS on NHN Cloud
 
-NHN Cloud VM 5대에 kubeadm으로 클러스터를 만들고, 그 위에 트래픽, GitOps, 레지스트리, 스토리지, 모니터링 다섯 영역을 구성해 영역마다 동작과 장애를 검증한 PaaS입니다.
-이 저장소는 Argo CD가 읽어 가는 GitOps 저장소이기도 합니다. `apps/` 아래 매니페스트를 바꾸면 Argo CD가 클러스터에 반영합니다.
+> NHN Cloud VM 5대에 **kubeadm 클러스터를 직접 구축**하고, 그 위에 **트래픽 · GitOps · 레지스트리 · 스토리지 · 모니터링**을 올린 PaaS.
+> 영역마다 정상 흐름과 **장애 주입까지 검증**했습니다. 이 저장소는 **Argo CD가 실제로 동기화하는 GitOps 저장소**입니다.
 
 [![validate-manifests](https://github.com/mirim-cha/paas-k8s-manifests/actions/workflows/validate-manifests.yml/badge.svg)](https://github.com/mirim-cha/paas-k8s-manifests/actions/workflows/validate-manifests.yml)
 ![Kubernetes](https://img.shields.io/badge/Kubernetes-1.29.15-326CE5?logo=kubernetes&logoColor=white)
+![containerd](https://img.shields.io/badge/containerd-2.2.1-575757?logo=containerd&logoColor=white)
+![Calico](https://img.shields.io/badge/Calico-3.27_VXLAN-F7652F)
+![HAProxy](https://img.shields.io/badge/HAProxy-L4-106DA9)
+![NGINX](https://img.shields.io/badge/F5_NGINX_Ingress-5.5.4-009639?logo=nginx&logoColor=white)
 ![Argo CD](https://img.shields.io/badge/Argo_CD-3.0.23-EF7B4D?logo=argo&logoColor=white)
-![Calico](https://img.shields.io/badge/Calico-3.27-F7652F)
-![NGINX Ingress](https://img.shields.io/badge/NGINX_Ingress-5.5.4-009639?logo=nginx&logoColor=white)
 ![Prometheus](https://img.shields.io/badge/Prometheus-Grafana-E6522C?logo=prometheus&logoColor=white)
 
 ---
 
-## 개요
+## 📋 개요
 
-| 항목 | 내용 |
+| | |
 |---|---|
-| 기간 | 2026.11 |
-| 역할 | 구축부터 검증까지 단독 수행. AI(Claude)의 단계별 안내를 받았고, 모든 명령은 직접 실행해 출력으로 확인함 |
-| 환경 | NHN Cloud VM 5대 (Bastion 겸 NFS 서버 1, HAProxy 1, Control Plane 1, Worker 2), Ubuntu 24.04 |
-| 버전 | Kubernetes 1.29.15 (kubeadm), containerd 2.2.1, Calico 3.27, Argo CD 3.0.23, F5 NGINX Ingress Controller 5.5.4, kube-prometheus-stack |
+| **기간** | 2026.11 |
+| **역할** | VM · Security Group 구성부터 클러스터 구축 · 검증 · 트러블슈팅까지 **단독 수행** |
+| **환경** | NHN Cloud · VPC · Public Subnet · VM 5대 · Ubuntu 24.04 |
+| **구성** | Bastion(+NFS) · HAProxy LB · Control Plane 1 · Worker 2 |
+| **결과** | 흐름 검증 **5** · 장애 주입 **4** · 트러블슈팅 **5** |
 
-## 영역별 구성과 검증
+<details>
+<summary><b>구성 요소 · 버전</b></summary>
 
-| 영역 | 구성 | 검증한 것 |
+| 영역 | 구성 | 버전 · 설정 |
 |---|---|---|
-| Traffic | HAProxy(L4)가 80, 443을 받아 워커 2대의 NGINX Ingress NodePort로 나누고 헬스체크 | 호스트 이름(web, app1, app2)별로 다른 앱이 응답 |
-| GitOps | Argo CD가 읽기 전용 Deploy Key로 이 저장소를 읽고 auto sync(prune, selfHeal) | Git에서 replicas를 2에서 3으로 바꾸자 3분 안에 반영. kubectl로 5개로 늘리자 selfHeal이 바로 3개로 되돌림 |
-| Registry | 이미지를 GHCR private 저장소에 올리고, 클러스터는 imagePullSecret으로 받음 | 시크릿 없이 배포하면 401 Unauthorized로 ErrImagePull. 시크릿을 넣은 뒤 워커의 containerd가 인증해 받음 |
-| Storage | NFS 서버와 CSI 드라이버, 기본 StorageClass `nfs-csi`로 PVC를 동적 생성 (ReadWriteMany) | Pod를 지우고 다른 노드로 옮겨도 데이터 유지 |
-| Monitoring | Prometheus, Grafana, Alertmanager. 직접 만든 알림 규칙을 Slack으로 전송 | 앱 Pod가 0개가 되자 Slack에 FIRING, 복구되자 RESOLVED 도착 |
+| Cluster | kubeadm · containerd | v1.29.15 · 2.2.1 |
+| CNI | Calico (tigera-operator) | v3.27 · VXLAN Always |
+| LB | HAProxy (k8s-LB VM) | L4 mode tcp · check |
+| Ingress | F5 NGINX Ingress Controller | 5.5.4 (chart 2.6.4) |
+| Storage | NFS + csi-driver-nfs | NFSv4.1 · v4.13.6 |
+| Registry | GHCR (private) | imagePullSecret |
+| GitOps | Argo CD | v3.0.23 · auto sync |
+| Monitoring | kube-prometheus-stack | Operator v0.76 · Slack |
 
-Grafana, Prometheus, Alertmanager도 Ingress 호스트 이름으로 접속하게 구성했습니다.
+</details>
 
-### 통합 확인
+## 🗺️ 아키텍처
 
-한 페이지로 세 영역을 같이 확인했습니다. GHCR private 이미지의 nginx를 Argo CD가 배포하고, 페이지 내용은 NFS PVC에서 읽습니다.
-NFS 서버에서 `index.html`만 고치자 재배포 없이 페이지가 새 내용으로 바뀌었습니다.
+![인프라 구성도](architecture.png)
 
-## 매니페스트 (`apps/gitops-demo`)
+- 외부 진입점은 **HAProxy 80/443**(서비스)과 **Bastion SSH 22**(관리) 두 곳. 둘 다 **관리자 IP(/32)에서만** 허용
+- HAProxy(L4)가 워커 2대의 **고정 NodePort 30080/30443**으로 전달하고, 호스트별 라우팅은 Ingress(L7)가 담당
+- kubectl · Helm은 **Bastion에서만** 실행하고, 노드 SSH도 Bastion 경유만 허용. Bastion은 NFS 서버 겸용
 
-| 파일 | 내용 |
+## 🧭 설계 & 보안
+
+**① 트래픽 — L4 전달과 L7 라우팅 분리**
+
+HAProxy는 L4(`mode tcp`)로 워커 NodePort에 전달하고, 능동 헬스체크(`check`)로 장애 워커를 자동 제외한다. 이 기능이 OSS에서 되는 HAProxy를 골랐다(NGINX는 Plus 기능). CCM이 없어 LoadBalancer 타입 대신 고정 NodePort를 쓰고, Ingress Controller가 1개라 `externalTrafficPolicy: Cluster`로 어느 워커로 들어와도 처리되게 했다(트러블슈팅 ③). 커뮤니티 Ingress NGINX는 2026년 3월 은퇴해 이후 보안 패치가 없으므로 **F5 NGINX Ingress Controller**를 썼다.
+
+Pod 네트워크는 Calico **VXLAN Always**로 항상 캡슐화한다. CrossSubnet은 같은 서브넷에서 캡슐화 없이 Pod IP로 보내는데, 클라우드 네트워크가 이를 막을 수 있다(트러블슈팅 ②).
+
+**② GitOps · 레지스트리 — Git이 기준, 권한은 최소로**
+
+Argo CD auto sync(`prune` · `selfHeal`)로 Git을 source of truth로 두고, 클러스터에서 손으로 바꾼 것(drift)은 selfHeal로 되돌린다. Git 접근은 이 저장소 1개에 한정된 **읽기 전용 Deploy Key**, 이미지 pull은 **`read:packages`만 가진 토큰**을 쓴다. Secret은 Git 밖에서 직접 만들어 히스토리와 저장소 복제본에 비밀 값이 남지 않게 했다.
+
+**③ 스토리지 · 모니터링 — 재시작해도 남는 데이터, 밖에서 받는 알림**
+
+Bastion을 NFS 서버로 겸용하고(NFSv4로 2049만 개방, `no_root_squash`는 서브넷으로 범위 제한), csi-driver-nfs로 PVC마다 하위 디렉터리를 동적 프로비저닝한다(RWX). Prometheus TSDB도 PVC에 둬 Pod가 재시작돼도 남고, 알림은 Alertmanager → Slack `#k8s-alerts`로 받는다. kubeadm 기본값으로 127.0.0.1에만 열린 컨트롤 플레인 메트릭은 0.0.0.0으로 열되 **SG로 노드 간 접근만 허용**했다(트러블슈팅 ④).
+
+**④ Security Group — 역할별 조합, 내부 출발지는 SG 참조**
+
+역할별 SG 6개를 VM에 조합해 붙이고, VPC 내부 출발지는 IP 대신 **SG 참조**로 지정했다. default SG는 제거했다. IaaS 프로젝트에서 개선 과제로 남겼던 방식을 이번에 적용한 것이다.
+
+**인바운드 허용 정책** (수신 규칙만, 그 외는 차단)
+
+| SG (붙은 VM) | 허용 (포트 ← 출발지) |
 |---|---|
-| `deployment.yaml` | nginx 3개 복제. `topologySpreadConstraints`로 노드마다 고르게 나누고, `nodeTaintsPolicy: Honor`로 taint가 있는 Control Plane은 분산 계산에서 뺌. GHCR 이미지를 `ghcr-pull` 시크릿으로 받고, 페이지 파일은 NFS PVC를 읽기 전용으로 마운트 |
-| `service.yaml` | ClusterIP Service |
-| `ingress.yaml` | 호스트 `web.lab.local`로 들어온 요청을 Service로 연결 (ingressClassName `nginx`) |
-| `pvc.yaml` | `nfs-csi` StorageClass, 1Gi, ReadWriteMany |
+| bastion-nfs (Bastion) | 22 ← 관리자 IP ×3 · 2049(NFS) ← node |
+| LB (k8s-LB) | 80 · 443 ← 관리자 IP ×3 |
+| ssh (master · worker · LB) | 22 ← bastion-nfs |
+| master (master) | 6443(API) ← node · bastion-nfs / 2381 · 10257 · 10259(메트릭) ← node |
+| worker (worker01 · 02) | 30080 · 30443(NodePort) ← LB |
+| node (master · worker) | 179(BGP) · 4789/UDP(VXLAN) · 5473(Typha) · 9100 · 10249(메트릭) · 10250(kubelet) ← node |
 
-## 배포 전 검사 (GitHub Actions)
+차단 경로도 확인했다. 관리자 PC → LB SSH(22)는 차단, 관리자 IP가 아닌 LTE 망 → LB 웹(80)은 시간 초과.
 
-auto sync에 prune을 켜 두면 Git에서 지운 리소스는 클러스터에서도 지워집니다. 그래서 잘못된 매니페스트가 main에 들어가기 전에 걸러야 합니다.
-[`validate-manifests`](.github/workflows/validate-manifests.yml) 워크플로가 `apps/` 변경마다 두 가지를 검사합니다.
+## ✅ 검증
 
-1. yamllint로 YAML 문법 검사
-2. kubeconform으로 클러스터 버전(1.29.15)의 스키마에 맞는지 엄격 모드로 검사
+**흐름 검증** — 영역마다 정상 흐름을 끝까지 따라가 확인
 
-외부 의존성은 버전을 고정했습니다. Action은 태그가 아니라 커밋 SHA로, 내려받는 검사 도구는 SHA-256 체크섬으로 확인합니다.
+| 흐름 | 확인 방법 | 결과 |
+|---|---|---|
+| Traffic | 브라우저로 `web.lab.local` (HAProxy → NodePort → Ingress → Pod) | 200 OK ✅ |
+| GitOps | Git에서 replicas 2 → 3 커밋 / `kubectl scale`로 5개 수동 변경 | auto sync로 3개 · selfHeal로 3개 복귀 ✅ |
+| Registry | `kubectl describe pod` | GHCR private 이미지 Pulled ✅ |
+| Storage | Pod 삭제 + `cordon`으로 다른 노드에 재배치 | `/data` 유지 · NFS의 `index.html` 수정 즉시 반영 ✅ |
+| Monitoring | storage-app replicas 0 | Slack FIRING → RESOLVED ✅ |
 
-## 보안 설정
+<table>
+<tr>
+<td><img src="verify-integrated-page.png" alt="통합 확인 페이지" width="400"></td>
+<td><img src="verify-slack-alert.png" alt="Slack 알림" width="400"></td>
+</tr>
+<tr>
+<td align="center">GHCR 이미지 · Argo CD 배포 · NFS PVC 콘텐츠를 한 페이지로 확인</td>
+<td align="center">Slack <code>#k8s-alerts</code> FIRING → RESOLVED</td>
+</tr>
+</table>
 
-- 역할별(Bastion과 NFS, SSH, LB, 노드 공통, master, worker)로 Security Group을 나누고 기본 Security Group을 제거함. master에 열려 있던 불필요한 NodePort 허용 규칙도 정리함
-- 외부에서 LB의 22번 포트로 접속이 막히는 것을 확인함
-- master에 있던 관리 도구를 Bastion으로 옮겨 관리 경로를 한 곳으로 모음
-- GHCR 토큰을 올리기용과 받기용으로 나누고, 클러스터가 쓰는 받기용은 `read:packages` 권한만 줌
-- Argo CD의 Deploy Key는 읽기 전용. 초기 관리자 비밀번호를 바꾸고 초기 비밀번호 시크릿을 삭제함
-- 토큰, 시크릿, Slack Webhook 주소는 저장소에 두지 않음
+**장애 주입** — 일부러 고장을 내고 어디에서 어떻게 드러나는지 확인
 
-## 장애 검증
-
-| 시나리오 | 결과 |
+| 주입 | 결과 |
 |---|---|
-| Worker 1대 중지 | HAProxy 헬스체크가 그 노드를 DOWN으로 빼고 나머지 노드로 서비스를 이어감. 1초마다 보낸 요청 중 중지 직후 약 30초 동안 일부가 실패했고, 그 뒤로는 모두 200. 노드를 다시 켜자 UP으로 복귀 |
-| GHCR 인증 실패 | 401 Unauthorized로 ErrImagePull, ImagePullBackOff. 컨테이너가 한 번도 실행되지 않아 RESTARTS는 0 |
-| NFS 서버 중지 | 기존 Pod의 쓰기가 응답 없이 멈추고, 새 Pod는 마운트 시간 초과로 ContainerCreating에 머묾. 서버를 다시 켜자 쓰기가 다시 기록됨 |
-| 없는 StorageClass 이름 | PVC가 Pending (StorageClass를 찾지 못함) |
-| 없는 NFS 경로를 쓰는 StorageClass | 프로비저닝 실패 (mount exit status 32, No such file or directory) |
-| 앱 Pod 0개 | 알림 규칙이 Slack에 FIRING, 복구 후 RESOLVED |
-
-## 트러블슈팅
-
-구축 중 만난 문제는 직접 정하지 않은 기본값에서 시작된 경우가 많았습니다. 그래서 설치 직후 기본값부터 점검하는 습관을 갖게 됐습니다.
+| worker01 VM 중지 | HAProxy는 수 초 만에 DOWN, Node는 약 40초 뒤 NotReady. 사용자 요청은 처음 약 35초 간헐 실패 후 모두 200 |
+| GHCR 인증 제거 | 401 Unauthorized → ImagePullBackOff |
+| NFS 서버 중지 | 새 Pod는 FailedMount, 기존 Pod는 `/data` I/O 대기 |
+| Storage 설정 오류 3종 | StorageClass 오타 · 없는 share 경로 · CSI controller 0 → 셋 다 PVC Pending. 원인은 Events와 CSI 로그에서 각각 확인 |
 
 <details>
-<summary><b>1. Calico 설치 단계에서 worker의 Pod만 재시작을 반복함</b></summary>
+<summary><b>worker01 중지 타임라인 — 계층별 인지 시점</b></summary>
 
-- **증상**: Pod가 CrashLoopBackOff를 반복했고, worker 한 대의 재시작 횟수가 1,261~2,546회까지 쌓였습니다. master는 0회였습니다.
-- **확인**: `containerd config dump`에서 해당 노드의 `SystemdCgroup`이 false였고, `config.toml`은 0바이트였습니다.
-- **조치**: 기본 설정을 다시 생성해 `SystemdCgroup = true`로 바꾸고 containerd와 kubelet을 재시작한 뒤, 재시작이 멈춘 것까지 확인했습니다.
-- **참고**: 빈 설정 파일이 생긴 이유는 패키지 설치가 실패한 상태에서 설정을 쓴 것으로 추정합니다.
+| 경과 | VM (콘솔) | HAProxy | Node (kubectl) | 사용자 (curl) |
+|---|---|---|---|---|
+| 0:07 | 중지 요청 | UP | Ready | 200 |
+| 0:29 | SHUTOFF | DOWN | Ready | 000 → 간헐 000 |
+| 1:11 | SHUTOFF | DOWN | NotReady | 200 |
+| 2:52 | 시작 요청 | DOWN | NotReady | 200 |
+| 3:14 | ACTIVE | DOWN | NotReady | 200 |
+| 3:37 | ACTIVE | DOWN | Ready | 200 |
+| 3:45 | ACTIVE | DOWN 1/2 | Ready | 200 |
+| 5:17 | ACTIVE | UP | Ready | 200 |
+
+- **인지** — HAProxy는 수 초, Node는 약 40초 뒤. VM이 SHUTOFF여도 Node는 한동안 Ready로 보인다
+- **복구** — VM → Node → HAProxy 순. HAProxy `check` 기본값(inter 2s · fall 3 · rise 2)이라 헬스체크 1회 성공에 DOWN 1/2, 2회 성공에 UP
+
+</details>
+
+## 🧩 트러블슈팅
+
+> **진단 원칙** — 5건 중 ①③④는 **직접 정하지 않은 기본값**이, ②는 default SG가 가리고 있던 누락이 원인이었다. 설치 직후 **기본값부터 확인**하고, 범위는 같은 노드 / 다른 노드처럼 **구간을 나눠** 좁힌다.
+
+<details>
+<summary><b>① cgroup 드라이버 불일치 — worker02 Pod만 재시작 1,261~2,546회</b></summary>
+
+- **증상** — worker02의 Pod(calico-node · calico-typha · csi-node-driver · kube-proxy)만 재시작이 1,261~2,546회까지 쌓임.
+- **확인** — `/etc/containerd/config.toml`이 **0 byte**. 설정 파일이 비어 containerd 기본값으로 돌고 있었다.
+- **원인** — containerd 기본값 `SystemdCgroup = false` ≠ kubelet의 systemd cgroup 드라이버.
+- **조치** — 기본 설정을 다시 만들어 `SystemdCgroup = true`로 바꾸고 containerd · kubelet 재시작.
+
+```bash
+ls -l /etc/containerd/config.toml                       # 0 byte
+containerd config default | sudo tee /etc/containerd/config.toml > /dev/null
+# SystemdCgroup = false → true 로 수정
+sudo systemctl restart containerd && sudo systemctl restart kubelet
+sudo containerd config dump | grep -n SystemdCgroup     # 실제 적용값 = true
+```
+
+- **검증** — 5시간 53분 동안 재시작 없음.
+- **교훈** — 서비스가 `active`여도 정상은 아니다. **실제 적용된 설정**(config dump)까지 확인한다.
+- **참고** — 4주차 실습([k8s-cluster-ops ①](https://github.com/mirim-cha/k8s-cluster-ops))에서도 같은 증상을 겪었다. 그때는 worker에 수정이 빠진 경우, 이번에는 설정 파일 자체가 비어 있던 경우다.
 
 </details>
 
 <details>
-<summary><b>2. Prometheus Target 4개가 DOWN</b></summary>
+<summary><b>② 노드 간 Pod 통신 실패 — 다른 노드의 CoreDNS에 닿지 않음</b></summary>
 
-- **증상**: controller-manager, scheduler, etcd, kube-proxy의 Target이 DOWN이었습니다.
-- **원인**: kubeadm 기본값으로 이 컴포넌트들의 메트릭이 127.0.0.1에만 열려 있었습니다.
-- **조치**: `/etc/kubernetes/manifests`에서 controller-manager와 scheduler의 `--bind-address`, etcd의 `--listen-metrics-urls`를 바꾸고, kube-proxy는 ConfigMap의 `metricsBindAddress`를 바꾼 뒤 재시작했습니다. 네 Target 모두 UP이 됐습니다.
+- **증상** — 테스트 Pod(`dnstest`)에서 DNS 조회 시 `connection timed out; no servers could be reached`.
+- **확인** — CoreDNS 2개가 모두 worker01에 있었고, worker01의 Pod에서는 조회 성공 → **노드 간 Pod 통신만 실패**.
+- **원인** — SG 수신 규칙이 22뿐이라 VXLAN(4789/UDP) · BGP(179)가 막혀 있었고, IP Pool은 `vxlanMode: CrossSubnet`. default SG가 이 누락을 가리고 있었다.
 
-</details>
+```bash
+kubectl get pods -n kube-system -l k8s-app=kube-dns -o wide   # CoreDNS 위치
+kubectl get ippool -o yaml | grep -i vxlanMode                # CrossSubnet
+```
 
-<details>
-<summary><b>3. Ingress Controller가 없는 노드로 간 요청이 버려짐</b></summary>
-
-- **증상**: HAProxy를 거친 요청 중 일부가 응답 없이 실패했습니다.
-- **원인**: NGINX Ingress 차트의 `externalTrafficPolicy` 기본값(Local)은 Endpoint가 없는 노드로 온 요청을 버립니다.
-- **조치**: 정책 값을 Cluster로 바꿔 어느 워커로 들어와도 처리되게 했습니다.
-
-</details>
-
-<details>
-<summary><b>4. NFS 볼륨을 붙이자 403 Forbidden</b></summary>
-
-- **증상**: nginx의 페이지 경로에 NFS PVC를 마운트하자 403 Forbidden이 나왔습니다.
-- **원인**: 새로 만든 볼륨은 비어 있는데, 마운트하면 이미지 안의 기본 페이지 경로를 덮습니다. 보여줄 `index.html`이 없어 403이 됐습니다.
-- **조치**: NFS 쪽 볼륨 경로에 `index.html`을 만들어 페이지가 나오는 것을 확인했습니다.
+- **조치** — `vxlanMode: Always`와 SG 4789/UDP · 179 허용을 **함께 적용**.
+- **검증** — worker02에 고정한 Pod에서 `nslookup` 성공.
+- **교훈** — 같은 노드 / 다른 노드로 나눠 테스트해 **overlay 구간**으로 범위를 좁혔다.
 
 </details>
 
 <details>
-<summary><b>5. Argo CD가 Synced인데 Progressing에 머묾</b></summary>
+<summary><b>③ NodePort timeout — worker01로 간 요청만 버려짐</b></summary>
 
-- **증상**: Ingress를 배포한 뒤 Sync는 Synced인데 상태가 Progressing에서 넘어가지 않았습니다.
-- **확인**: 안내받은 Helm 키가 `helm show values` 출력에 없다는 것을 확인했습니다.
-- **조치**: 공식 문서 기준의 키로 바로잡아 해결했습니다.
-- **배운 점**: AI의 답은 가설로 보고, 적용 전에 명령 출력으로 검증합니다.
+- **증상** — `worker01:30080`만 timeout(000). `worker02:30080`은 404 응답(Controller 도달).
+- **확인** — Ingress Controller는 1개(worker02), Service의 `externalTrafficPolicy`는 차트 기본값 `Local`.
+- **원인** — `Local`은 Endpoint(Controller Pod)가 없는 노드로 들어온 트래픽을 drop한다.
+- **조치** — helm upgrade로 `Cluster`로 변경.
+
+```bash
+kubectl get svc -n nginx-ingress -o jsonpath='{.items[0].spec.externalTrafficPolicy}'   # Local
+helm upgrade nginx-ingress oci://ghcr.io/nginx/charts/nginx-ingress \
+  --version 2.6.4 -n nginx-ingress --reuse-values \
+  --set controller.service.externalTrafficPolicy=Cluster
+```
+
+- **검증** — `worker01:30080` → 404 (Controller 도달).
+- **교훈** — 차트 기본값은 **Controller 배치와 함께** 확인한다.
 
 </details>
 
-## 한계와 다음 단계
+<details>
+<summary><b>④ Prometheus Target 4개 DOWN — 컨트롤 플레인 메트릭 바인딩</b></summary>
 
-| 한계 | 개선 방향 |
-|---|---|
-| Kubernetes 1.29, Argo CD 3.0, Calico 3.27은 지원이 끝난 계열 | 마이너 버전을 한 단계씩 올리는 업그레이드 (kubeadm은 버전 건너뛰기를 지원하지 않음) |
-| PaaS 구간은 TLS 미적용 | cert-manager로 TLS 적용 (IaaS에서 만든 Private CA 경험 활용) |
-| Worker 중지 직후 약 30초 동안 일부 요청 실패 | 실패 구간의 원인을 확인하고 감지 시간을 줄이는 설정 검토 |
-| 메트릭 수집을 위해 바인딩 주소를 넓힘 | 메트릭 포트가 노드 사이에서만 열려 있는지 Security Group 재점검 |
-| Prometheus 데이터가 NFS 위에 있음 | 전용 블록 스토리지로 분리 검토 |
+- **증상** — controller-manager · scheduler · etcd · kube-proxy Target이 DOWN(connection refused).
+- **원인** — kubeadm 기본값으로 메트릭이 `127.0.0.1`에만 바인딩.
+- **조치** — static Pod manifest의 `--bind-address`(controller-manager · scheduler), `--listen-metrics-urls`(etcd)와 kube-proxy의 `metricsBindAddress`를 `0.0.0.0`으로 변경. 대신 **SG(node)로 노드 간 접근만 허용**.
 
-## 관련 저장소
+```bash
+sudo grep -n -E 'bind-address|listen-metrics-urls' /etc/kubernetes/manifests/*.yaml
+```
 
-- [k8s-cluster-ops](https://github.com/mirim-cha/k8s-cluster-ops): 이 PaaS 이전에 VMware에서 진행한 kubeadm 클러스터 구축과 장애 재현 실습
-- [iaas-nhncloud-web-db](https://github.com/mirim-cha/iaas-nhncloud-web-db): NHN Cloud IaaS에서 WEB과 DB를 분리 구축한 프로젝트
+- **검증** — 4개 Target 모두 UP.
+- **교훈** — 바인딩을 넓히면 노출도 넓어진다. **열되, 범위는 SG로 좁힌다.**
+
+</details>
+
+<details>
+<summary><b>⑤ Argo CD Synced인데 Progressing — Ingress ADDRESS 비어 있음</b></summary>
+
+- **증상** — Application `gitops-demo`가 `Synced`인데 Health가 `Progressing`에서 멈춤.
+- **원인** — NodePort 구성이라 Ingress의 ADDRESS가 비어 있었다. Argo CD는 Ingress에 ADDRESS가 있어야 Healthy로 판정한다.
+- **조치** — NGINX Ingress ConfigMap에 `external-status-address`(LB 사설 IP)를 지정 → 모든 Ingress에 ADDRESS 기록.
+- **검증** — `Synced` · `Healthy`.
+- **교훈** — `Synced`(Git과 일치)와 `Healthy`(리소스 상태)는 별개 판정이다.
+
+</details>
+
+## 💡 배운 점 & 개선 방향
+
+**배운 점**
+- 문제 5건 중 3건이 기본값에서 나왔다. 설치 직후 **기본값부터** 확인한다 (트러블슈팅 ①③④)
+- 장애는 **계층마다 인지 시점이 다르다** — HAProxy 수 초, Node 약 40초 (worker01 중지)
+- 증상이 같아도(PVC Pending) 원인에 따라 **확인할 곳이 다르다** — Events, CSI 로그
+
+**개선 방향**
+
+| 한계 | 영향 | 개선안 |
+|---|---|---|
+| Ingress Controller 1개 | 재시작 · 노드 장애 시 접속 중단 | replicas 2 · topologySpread · PDB |
+| LB VM 1대 | LB 장애 = 외부 접속 중단 | 관리형 NHN Cloud LB / HAProxy 이중화 |
+| NFS · Bastion 겸용 | Bastion 장애 시 관리 · 저장 동시 중단 | NFS 별도 VM / 관리형 스토리지 |
+| CoreDNS 2개 worker01 집중 | worker01 장애 시 DNS 중단 | topologySpread · anti-affinity |
+| 역할 분리 미적용 (워커 2대) | 분리하면 역할마다 SPOF | 노드 증설 후 taint · nodeSelector |
+| Prometheus 데이터가 NFS | 공식 문서상 NFS 미지원 | 로컬 스토리지 / remote write |
+| TLS 미적용 (HTTP) | 평문 전송 | cert-manager + TLS |
+| 지원 종료 버전 | K8s 1.29 · Argo CD 3.0 · Calico 3.27 | 마이너 버전 단계별 업그레이드 |
+
+## 📂 저장소 구성
+
+```text
+apps/gitops-demo/              # Argo CD Application이 바라보는 경로
+├── deployment.yaml            # nginx ×3 · topologySpread · GHCR(imagePullSecret) · NFS PVC(읽기 전용)
+├── service.yaml               # ClusterIP
+├── ingress.yaml               # web.lab.local → Service
+└── pvc.yaml                   # nfs-csi · 1Gi · RWX
+.github/workflows/
+└── validate-manifests.yml     # yamllint + kubeconform (K8s 1.29.15 strict)
+```
+
+- `prune`이 켜져 있어 Git의 실수가 그대로 클러스터에 반영된다. 그래서 `apps/` 변경마다 **yamllint**(문법)와 **kubeconform**(1.29.15 스키마)으로 검사한다
+- 외부 의존성은 고정 — Action은 태그 대신 **커밋 SHA**, 내려받는 도구는 **SHA-256** 확인
+- 지금은 main에 바로 커밋해 검사와 sync가 함께 돈다. sync 전에 막으려면 PR + 브랜치 보호가 다음 단계
+
+## 🔗 관련 저장소
+
+- [iaas-nhncloud-web-db](https://github.com/mirim-cha/iaas-nhncloud-web-db) — NHN Cloud IaaS에서 HAProxy(TLS) · WEB · DB를 분리 구축
+- [k8s-cluster-ops](https://github.com/mirim-cha/k8s-cluster-ops) — 이 PaaS 이전 단계. VMware VM에서 kubeadm 구축과 장애 재현 실습
