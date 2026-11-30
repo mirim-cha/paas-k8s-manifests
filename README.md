@@ -42,7 +42,7 @@
 
 ## 🗺️ 아키텍처
 
-!<img width="2000" height="1092" alt="인프라 구성도 (architecture png)" src="https://github.com/user-attachments/assets/aee8599e-5b38-4ef1-b587-b4da3732ffd4" />
+<img width="2000" height="1092" alt="인프라 구성도 (architecture png)" src="https://github.com/user-attachments/assets/aee8599e-5b38-4ef1-b587-b4da3732ffd4" />
 
 - 외부 진입점은 **HAProxy 80/443**(서비스)과 **Bastion SSH 22**(관리) 두 곳. 둘 다 **관리자 IP(/32)에서만** 허용
 - HAProxy(L4)가 워커 2대의 **고정 NodePort 30080/30443**으로 전달하고, 호스트별 라우팅은 Ingress(L7)가 담당
