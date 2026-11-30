@@ -1,0 +1,46 @@
+# apps/ 아래 매니페스트를 Argo CD가 클러스터에 반영하기 전에 문법과 스키마를 검사한다.
+name: validate-manifests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/**"
+      - ".github/workflows/validate-manifests.yml"
+  pull_request:
+    paths:
+      - "apps/**"
+      - ".github/workflows/validate-manifests.yml"
+  workflow_dispatch: # Actions 탭에서 수동 실행
+
+permissions:
+  contents: read # 저장소 읽기만 허용
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    env:
+      K8S_VERSION: "1.29.15" # 클러스터와 같은 버전의 스키마로 검사
+      YAMLLINT_VERSION: "1.38.0"
+      KUBECONFORM_VERSION: "v0.8.0"
+      KUBECONFORM_SHA256: "9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883"
+    steps:
+      - name: Checkout
+        # 태그는 바뀔 수 있어서 커밋 SHA로 고정 (v7.0.1)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: YAML 문법 검사 (yamllint)
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --quiet "yamllint==${YAMLLINT_VERSION}"
+          .venv/bin/yamllint -d relaxed apps/
+
+      - name: Kubernetes 스키마 검사 (kubeconform)
+        run: |
+          curl -sSfL -o kubeconform.tar.gz \
+            "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          echo "${KUBECONFORM_SHA256}  kubeconform.tar.gz" | sha256sum -c -
+          tar -xzf kubeconform.tar.gz kubeconform
+          ./kubeconform -strict -summary -kubernetes-version "${K8S_VERSION}" apps/
