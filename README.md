@@ -19,7 +19,7 @@
 | | |
 |---|---|
 | **기간** | 2026.11 |
-| **역할** | VM · Security Group 구성부터 클러스터 구축 · 검증 · 트러블슈팅까지 **단독 수행** |
+| **역할** | VM · Security Group 구성부터 클러스터 구축 · 검증 · 트러블슈팅까지 **단독 수행** (AI의 단계별 안내를 받고, 모든 명령은 직접 실행해 출력으로 확인) |
 | **환경** | NHN Cloud · VPC · Public Subnet · VM 5대 · Ubuntu 24.04 |
 | **구성** | Bastion(+NFS) · HAProxy LB · Control Plane 1 · Worker 2 |
 | **결과** | 흐름 검증 **5** · 장애 주입 **4** · 트러블슈팅 **5** |
@@ -52,7 +52,7 @@
 
 **① 트래픽 — L4 전달과 L7 라우팅 분리**
 
-HAProxy는 L4(`mode tcp`)로 워커 NodePort에 전달하고, 능동 헬스체크(`check`)로 장애 워커를 자동 제외한다. 이 기능이 OSS에서 되는 HAProxy를 골랐다(NGINX는 Plus 기능). CCM이 없어 LoadBalancer 타입 대신 고정 NodePort를 쓰고, Ingress Controller가 1개라 `externalTrafficPolicy: Cluster`로 어느 워커로 들어와도 처리되게 했다(트러블슈팅 ③). 커뮤니티 Ingress NGINX는 2026년 3월 은퇴해 이후 보안 패치가 없으므로 **F5 NGINX Ingress Controller**를 썼다.
+HAProxy는 L4(`mode tcp`)로 워커 NodePort에 전달하고, 능동 헬스체크(`check`)로 장애 워커를 자동 제외한다(OSS NGINX에서는 Plus 기능). CCM이 없어 LoadBalancer 타입 대신 고정 NodePort를 쓰고, Ingress Controller가 1개라 `externalTrafficPolicy: Cluster`로 어느 워커로 들어와도 처리되게 했다(트러블슈팅 ③). 커뮤니티 Ingress NGINX는 2026년 3월 은퇴해 이후 보안 패치가 없으므로 **F5 NGINX Ingress Controller**를 썼다.
 
 Pod 네트워크는 Calico **VXLAN Always**로 항상 캡슐화한다. CrossSubnet은 같은 서브넷에서 캡슐화 없이 Pod IP로 보내는데, 클라우드 네트워크가 이를 막을 수 있다(트러블슈팅 ②).
 
@@ -66,7 +66,7 @@ Bastion을 NFS 서버로 겸용하고(NFSv4로 2049만 개방, `no_root_squash`�
 
 **④ Security Group — 역할별 조합, 내부 출발지는 SG 참조**
 
-역할별 SG 6개를 VM에 조합해 붙이고, VPC 내부 출발지는 IP 대신 **SG 참조**로 지정했다. default SG는 제거했다. IaaS 프로젝트에서 개선 과제로 남겼던 방식을 이번에 적용한 것이다.
+역할별 SG 6개를 VM에 조합해 붙이고, VPC 내부 출발지는 IP 대신 **SG 참조**로 지정했다. default SG는 제거했다.
 
 **인바운드 허용 정책** (수신 규칙만, 그 외는 차단)
 
@@ -134,7 +134,7 @@ Bastion을 NFS 서버로 겸용하고(NFSv4로 2049만 개방, `no_root_squash`�
 
 ## 🧩 트러블슈팅
 
-> **진단 원칙** — 5건 중 ①③④는 **직접 정하지 않은 기본값**이, ②는 default SG가 가리고 있던 누락이 원인이었다. 설치 직후 **기본값부터 확인**하고, 범위는 같은 노드 / 다른 노드처럼 **구간을 나눠** 좁힌다.
+> **진단 원칙** — 5건 중 4건이 **직접 정하지 않은 기본값**과 관련됐다. ①③④는 기본 설정값이 원인이었고, ②는 default SG가 누락을 가리고 있었다. 설치 직후 **기본값부터 확인**하고, 범위는 같은 노드 / 다른 노드처럼 **구간을 나눠** 좁힌다.
 
 <details>
 <summary><b>① cgroup 드라이버 불일치 — worker02 Pod만 재시작 1,261~2,546회</b></summary>
@@ -218,6 +218,7 @@ sudo grep -n -E 'bind-address|listen-metrics-urls' /etc/kubernetes/manifests/*.y
 - **증상** — Application `gitops-demo`가 `Synced`인데 Health가 `Progressing`에서 멈춤.
 - **원인** — NodePort 구성이라 Ingress의 ADDRESS가 비어 있었다. Argo CD는 Ingress에 ADDRESS가 있어야 Healthy로 판정한다.
 - **조치** — NGINX Ingress ConfigMap에 `external-status-address`(LB 사설 IP)를 지정 → 모든 Ingress에 ADDRESS 기록.
+- **참고** — 처음 안내받은 Helm 키가 `helm show values`에 없어서, 적용 전에 공식 문서 기준 키로 바로잡았다.
 - **검증** — `Synced` · `Healthy`.
 - **교훈** — `Synced`(Git과 일치)와 `Healthy`(리소스 상태)는 별개 판정이다.
 
@@ -226,7 +227,7 @@ sudo grep -n -E 'bind-address|listen-metrics-urls' /etc/kubernetes/manifests/*.y
 ## 💡 배운 점 & 개선 방향
 
 **배운 점**
-- 문제 5건 중 3건이 기본값에서 나왔다. 설치 직후 **기본값부터** 확인한다 (트러블슈팅 ①③④)
+- 문제 5건 중 4건이 기본값과 관련됐다. 설치 직후 **기본값부터** 확인한다 (트러블슈팅 ①~④)
 - 장애는 **계층마다 인지 시점이 다르다** — HAProxy 수 초, Node 약 40초 (worker01 중지)
 - 증상이 같아도(PVC Pending) 원인에 따라 **확인할 곳이 다르다** — Events, CSI 로그
 
@@ -263,4 +264,3 @@ apps/gitops-demo/              # Argo CD Application이 바라보는 경로
 
 - [iaas-nhncloud-web-db](https://github.com/mirim-cha/iaas-nhncloud-web-db) — NHN Cloud IaaS에서 HAProxy(TLS) · WEB · DB를 분리 구축
 - [k8s-cluster-ops](https://github.com/mirim-cha/k8s-cluster-ops) — 이 PaaS 이전 단계. VMware VM에서 kubeadm 구축과 장애 재현 실습
-
