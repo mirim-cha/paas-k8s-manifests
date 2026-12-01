@@ -25,9 +25,26 @@ spec:
       - name: ghcr-pull
       containers:
       - name: nginx
-        image: ghcr.io/mirim-cha/nginx:1.27
+        image: ghcr.io/mirim-cha/nginx:1.27@sha256:<1번에서 복사한 값>
         ports:
         - containerPort: 80
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            memory: 128Mi
+        readinessProbe:
+          httpGet:
+            path: /
+            port: 80
+          initialDelaySeconds: 3
+          periodSeconds: 5
+        livenessProbe:
+          tcpSocket:
+            port: 80
+          initialDelaySeconds: 10
+          periodSeconds: 10
         volumeMounts:
         - name: content
           mountPath: /usr/share/nginx/html
