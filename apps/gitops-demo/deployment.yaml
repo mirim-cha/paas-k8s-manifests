@@ -25,7 +25,7 @@ spec:
       - name: ghcr-pull
       containers:
       - name: nginx
-        image: ghcr.io/mirim-cha/nginx:1.27@sha256:<1번에서 복사한 값>
+        image: ghcr.io/mirim-cha/nginx:1.27@sha256:ghcr.io/mirim-cha/nginx@sha256:fafd5f55296511cd0f1c991efa0cb85f323449bf643f3b6d760c6542f020d6e5
         ports:
         - containerPort: 80
         resources:
