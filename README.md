@@ -68,18 +68,24 @@ Bastion을 NFS 서버로 겸용하고(NFSv4로 2049만 개방, `no_root_squash`�
 
 역할별 SG 6개를 VM에 조합해 붙이고, VPC 내부 출발지는 IP 대신 **SG 참조**로 지정했다. default SG는 제거했다.
 
-**인바운드 허용 정책** (수신 규칙만, 그 외는 차단)
+**인바운드 허용 규칙** (표에 적힌 접속만 허용하고, 나머지는 모두 차단)
 
-| SG (붙은 VM) | 허용 (포트 ← 출발지) |
-|---|---|
-| bastion-nfs (Bastion) | 22 ← 관리자 IP ×3 · 2049(NFS) ← node |
-| LB (k8s-LB) | 80 · 443 ← 관리자 IP ×3 |
-| ssh (master · worker · LB) | 22 ← bastion-nfs |
-| master (master) | 6443(API) ← node · bastion-nfs / 2381 · 10257 · 10259(메트릭) ← node |
-| worker (worker01 · 02) | 30080 · 30443(NodePort) ← LB |
-| node (master · worker) | 179(BGP) · 4789/UDP(VXLAN) · 5473(Typha) · 9100 · 10249(메트릭) · 10250(kubelet) ← node |
+| 받는 쪽 VM (붙인 SG) | 포트 | 접속을 허용한 곳 | 용도 |
+|---|---|---|---|
+| Bastion (bastion-nfs) | 22 | 관리자 IP 3개 | 관리자 SSH 접속 |
+| Bastion (bastion-nfs) | 2049 | 모든 노드 | NFS 마운트 |
+| LB VM (LB) | 80, 443 | 관리자 IP 3개 | 웹 접속 |
+| master, worker 2대, LB VM (ssh) | 22 | Bastion | Bastion을 거친 SSH |
+| master (master) | 6443 | 모든 노드, Bastion | Kubernetes API (kubectl) |
+| master (master) | 2381, 10257, 10259 | 모든 노드 | etcd, controller-manager, scheduler 메트릭 |
+| worker 2대 (worker) | 30080, 30443 | LB VM | HAProxy가 보내는 NodePort 요청 |
+| 모든 노드 (node) | 179, 4789(UDP), 5473 | 모든 노드 | Calico 노드 간 통신 (BGP, VXLAN, Typha) |
+| 모든 노드 (node) | 9100, 10249 | 모든 노드 | node-exporter, kube-proxy 메트릭 |
+| 모든 노드 (node) | 10250 | 모든 노드 | kubelet API |
 
-차단 경로도 확인했다. 관리자 PC → LB SSH(22)는 차단, 관리자 IP가 아닌 LTE 망 → LB 웹(80)은 시간 초과.
+- **모든 노드**는 master와 worker 2대
+- "접속을 허용한 곳"의 Bastion, LB VM, 모든 노드는 IP가 아니라 그 VM에 붙은 **SG로 지정**
+- 차단도 직접 확인했다. 관리자 PC에서 LB VM으로 SSH(22) 접속은 막혔고, 관리자 IP가 아닌 LTE 망에서 LB 웹(80) 접속은 시간 초과로 끝났다
 
 ## ✅ 검증
 
