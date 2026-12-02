@@ -7,10 +7,7 @@ on:
     paths:
       - "apps/**"
       - ".github/workflows/validate-manifests.yml"
-  pull_request:
-    paths:
-      - "apps/**"
-      - ".github/workflows/validate-manifests.yml"
+  pull_request: # 모든 PR에서 검사 (README만 바꾼 PR에서도 required check가 보고되도록)
   workflow_dispatch: # Actions 탭에서 수동 실행
 
 permissions:
