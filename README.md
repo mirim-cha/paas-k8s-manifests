@@ -3,7 +3,7 @@
 > NHN Cloud VM 5대에 **kubeadm 클러스터를 직접 올려** 트래픽부터 모니터링까지 PaaS로 구성하고, **일부러 고장 내며 검증**했습니다.
 > 이 저장소는 **Argo CD가 실제로 동기화하는 GitOps 저장소**이고, main에는 **CI 검사를 통과한 변경만** 들어갑니다.
 
-[![validate-manifests](https://github.com/mirim-cha/paas-k8s-manifests/actions/workflows/validate-manifests.yml/badge.svg)](https://github.com/mirim-cha/paas-k8s-manifests/actions/workflows/validate-manifests.yml)
+[![validate-manifests](https://github.com/mirim-cha/paas-k8s-manifests/actions/workflows/validate-manifests.yml/badge.svg)](https://github.com/mirim-cha/paas-k8s-manifests/actions/workflows/validate-manifests.yml) 
 ![Kubernetes](https://img.shields.io/badge/Kubernetes-1.29.15-326CE5?logo=kubernetes&logoColor=white)
 ![Argo CD](https://img.shields.io/badge/Argo_CD-3.0.23-EF7B4D?logo=argo&logoColor=white)
 ![Calico](https://img.shields.io/badge/Calico-3.27_VXLAN-F7652F)
