@@ -24,7 +24,7 @@
 
 ## 🗺️ 아키텍처
 
-![인프라 구성도](architecture.png)
+![PaaS 전체 구성도](overview.png)
 
 - 외부 요청은 HAProxy(L4)가 워커의 고정 NodePort로 넘기고, 호스트별 라우팅은 Ingress(L7)가 맡는다
 - 관리 경로는 Bastion 하나. kubectl, Helm, 노드 SSH 모두 Bastion에서만 쓴다
@@ -198,7 +198,9 @@ sudo grep -n -E 'bind-address|listen-metrics-urls' /etc/kubernetes/manifests/*.y
 - 외부에서 가져오는 것은 고정한다. Action은 커밋 SHA, 도구는 SHA-256, 앱 이미지는 digest 🆕
 
 <details>
-<summary><b>Security Group 인바운드 규칙</b></summary>
+<summary><b>네트워크 구성도와 Security Group 인바운드 규칙</b></summary>
+
+![네트워크와 Security Group 구성도](architecture.png)
 
 | 받는 쪽 VM (붙인 SG) | 포트 | 접속을 허용한 곳 | 용도 |
 |---|---|---|---|
