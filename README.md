@@ -2,6 +2,7 @@
 
 > NHN Cloud VM 5대에 **kubeadm 클러스터를 직접 구축**하고, 그 위에 **트래픽 · GitOps · 레지스트리 · 스토리지 · 모니터링**을 올린 PaaS.
 > 영역마다 정상 흐름과 **장애 주입까지 검증**했습니다. 이 저장소는 **Argo CD가 실제로 동기화하는 GitOps 저장소**입니다.
+> 2026.12에는 **CI 게이트**(PR 필수 검사)와 **워크로드 보호**(NetworkPolicy, PDB, Probe, 이미지 digest 고정)를 더했습니다.
 
 [![validate-manifests](https://github.com/mirim-cha/paas-k8s-manifests/actions/workflows/validate-manifests.yml/badge.svg)](https://github.com/mirim-cha/paas-k8s-manifests/actions/workflows/validate-manifests.yml)
 ![Kubernetes](https://img.shields.io/badge/Kubernetes-1.29.15-326CE5?logo=kubernetes&logoColor=white)
@@ -18,11 +19,11 @@
 
 | | |
 |---|---|
-| **기간** | 2026.11 |
+| **기간** | 2026.11 구축 · 2026.12 보완 (🆕 표시) |
 | **역할** | VM · Security Group 구성부터 클러스터 구축 · 검증 · 트러블슈팅까지 **단독 수행** (AI의 단계별 안내를 받고, 모든 명령은 직접 실행해 출력으로 확인) |
 | **환경** | NHN Cloud · VPC · Public Subnet · VM 5대 · Ubuntu 24.04 |
 | **구성** | Bastion(+NFS) · HAProxy LB · Control Plane 1 · Worker 2 |
-| **결과** | 흐름 검증 **5** · 장애 주입 **4** · 트러블슈팅 **5** |
+| **결과** | 흐름 검증 **5** · 장애 주입 **5** · 트러블슈팅 **5** |
 
 <details>
 <summary><b>구성 요소 · 버전</b></summary>
@@ -36,6 +37,7 @@
 | Storage | NFS + csi-driver-nfs | NFSv4.1 · v4.13.6 |
 | Registry | GHCR (private) | imagePullSecret |
 | GitOps | Argo CD | v3.0.23 · auto sync |
+| CI 🆕 | GitHub Actions + branch protection | yamllint · kubeconform (required check) |
 | Monitoring | kube-prometheus-stack | Operator v0.76 · Slack |
 
 </details>
@@ -56,9 +58,16 @@ HAProxy는 L4(`mode tcp`)로 워커 NodePort에 전달하고, 능동 헬스체�
 
 Pod 네트워크는 Calico **VXLAN Always**로 항상 캡슐화한다. CrossSubnet은 같은 서브넷에서 캡슐화 없이 Pod IP로 보내는데, 클라우드 네트워크가 이를 막을 수 있다(트러블슈팅 ②).
 
-**② GitOps · 레지스트리 — Git이 기준, 권한은 최소로**
+**Ingress 공통 노출** — 서비스 5개(web, argocd 🆕, grafana, prometheus, alertmanager)는 모두 같은 HAProxy와 Ingress Controller를 거쳐 `*.lab.local` 호스트로 접속한다. 그래서 접근 제한과 TLS는 서비스별 설정이 아니라 다섯 개 모두에 똑같이 적용된다.
+- **접근 제한** — LB의 SG가 80, 443을 관리자 IP 3개에서만 허용
+- **TLS** — 아직 미적용(HTTP). 한계 표에 cert-manager로 개선할 항목으로 적었다
+- **Argo CD만의 설정** — TLS 없이 Ingress 뒤에서 동작하도록 `server.insecure: true`로 HTTP 응답 🆕
+
+**② GitOps · CI · 레지스트리 — Git이 기준, 검사를 통과한 것만, 권한은 최소로**
 
 Argo CD auto sync(`prune` · `selfHeal`)로 Git을 source of truth로 두고, 클러스터에서 손으로 바꾼 것(drift)은 selfHeal로 되돌린다. Git 접근은 이 저장소 1개에 한정된 **읽기 전용 Deploy Key**, 이미지 pull은 **`read:packages`만 가진 토큰**을 쓴다. Secret은 Git 밖에서 직접 만들어 히스토리와 저장소 복제본에 비밀 값이 남지 않게 했다.
+
+🆕 main은 **브랜치 보호**로 직접 커밋을 막았다. 변경은 PR로만 들어오고, required check(`validate`: yamllint, kubeconform)가 통과해야 merge된다. merge된 것만 Argo CD가 클러스터에 반영한다. 앱 이미지는 태그 대신 **digest(`@sha256`)로 고정**해, 같은 태그에 다른 이미지가 올라와도 배포되는 이미지는 바뀌지 않는다.
 
 **③ 스토리지 · 모니터링 — 재시작해도 남는 데이터, 밖에서 받는 알림**
 
@@ -86,6 +95,33 @@ Bastion을 NFS 서버로 겸용하고(NFSv4로 2049만 개방, `no_root_squash`�
 - **모든 노드**는 master와 worker 2대
 - "접속을 허용한 곳"의 Bastion, LB VM, 모든 노드는 IP가 아니라 그 VM에 붙은 **SG로 지정**
 - 차단도 직접 확인했다. 관리자 PC에서 LB VM으로 SSH(22) 접속은 막혔고, 관리자 IP가 아닌 LTE 망에서 LB 웹(80) 접속은 시간 초과로 끝났다
+
+**⑤ 워크로드 보호 — 앱 Pod 단위의 안전장치** 🆕
+
+| 설정 | 값 | 의도 |
+|---|---|---|
+| Probe | readiness `httpGet /`, liveness `tcpSocket 80` | 준비 안 된 Pod에는 트래픽을 보내지 않고, 응답 없는 컨테이너는 재시작 |
+| Resources | requests cpu 50m, memory 64Mi / limits memory 128Mi | 스케줄링 기준을 정하고, Pod 하나가 노드 메모리를 독차지하지 못하게 |
+| PDB | `maxUnavailable: 1` | drain 같은 자발적 중단 때 한 번에 1개까지만 내려감 |
+| NetworkPolicy | nginx-ingress 네임스페이스에서 오는 TCP 80만 허용 | Ingress Controller를 거치지 않은 접근 차단 |
+
+NetworkPolicy는 같은 요청을 출발 네임스페이스만 바꿔 확인했다. default에서는 timeout, nginx-ingress에서는 200(HTML).
+
+<details>
+<summary><b>NetworkPolicy 확인 출력</b></summary>
+
+```text
+$ kubectl run np-test -n default --rm -it --restart=Never --image=busybox:1.36 -- wget -qO- -T 3 http://web.gitops-demo.svc
+wget: download timed out
+pod default/np-test terminated (Error)
+
+$ kubectl run np-test -n nginx-ingress --rm -it --restart=Never --image=busybox:1.36 -- wget -qO- -T 3 http://web.gitops-demo.svc
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>PaaS Integrated Test v2</title></head>
+...
+```
+
+</details>
 
 ## ✅ 검증
 
@@ -118,6 +154,21 @@ Bastion을 NFS 서버로 겸용하고(NFSv4로 2049만 개방, `no_root_squash`�
 | GHCR 인증 제거 | 401 Unauthorized → ImagePullBackOff |
 | NFS 서버 중지 | 새 Pod는 FailedMount, 기존 Pod는 `/data` I/O 대기 |
 | Storage 설정 오류 3종 | StorageClass 오타 · 없는 share 경로 · CSI controller 0 → 셋 다 PVC Pending. 원인은 Events와 CSI 로그에서 각각 확인 |
+| 잘못된 매니페스트 PR 🆕 (`replicas`를 `replica`로 오타) | kubeconform이 실패(Valid 5, Invalid 1)해 required check가 막히고 merge 버튼이 비활성. main과 클러스터는 그대로 |
+
+<img src="verify-ci-blocked.png" alt="Required check 실패로 merge 버튼 비활성" width="640">
+
+<details>
+<summary><b>CI 로그 발췌 (kubeconform)</b></summary>
+
+```text
+apps/gitops-demo/deployment.yaml - Deployment web is invalid: problem validating schema. Check JSON formatting: jsonschema validation ...
+... /v1.29.15-standalone-strict/deployment-apps-v1.json#' - at '/spec': additional properties 'replica' not allowed
+Summary: 6 resources found in 6 files - Valid: 5, Invalid: 1, Errors: 0, Skipped: 0
+Error: Process completed with exit code 1.
+```
+
+</details>
 
 <details>
 <summary><b>worker01 중지 타임라인 — 계층별 인지 시점</b></summary>
@@ -176,7 +227,7 @@ kubectl get pods -n kube-system -l k8s-app=kube-dns -o wide   # CoreDNS 위치
 kubectl get ippool -o yaml | grep -i vxlanMode                # CrossSubnet
 ```
 
-- **조치** — `vxlanMode: Always`와 SG 4789/UDP · 179 허용을 **함께 적용**.
+- **조치** — `vxlanMode: Always`와 SG 4789/UDP · 179 허용을 **함께 적용**. 둘을 동시에 바꿔서, 어느 쪽이 단독 원인인지는 분리하지 못했다.
 - **검증** — worker02에 고정한 Pod에서 `nslookup` 성공.
 - **교훈** — 같은 노드 / 다른 노드로 나눠 테스트해 **overlay 구간**으로 범위를 좁혔다.
 
@@ -236,6 +287,7 @@ sudo grep -n -E 'bind-address|listen-metrics-urls' /etc/kubernetes/manifests/*.y
 - 문제 5건 중 4건이 기본값과 관련됐다. 설치 직후 **기본값부터** 확인한다 (트러블슈팅 ①~④)
 - 장애는 **계층마다 인지 시점이 다르다** — HAProxy 수 초, Node 약 40초 (worker01 중지)
 - 증상이 같아도(PVC Pending) 원인에 따라 **확인할 곳이 다르다** — Events, CSI 로그
+- 🆕 CI는 **문법과 스키마**를 본다. 의미가 같은 들여쓰기 변경은 경고만 나고 통과했고(yamllint relaxed), 없는 필드(`replica`)는 strict 스키마 검사에서 막혔다
 
 **개선 방향**
 
@@ -254,17 +306,19 @@ sudo grep -n -E 'bind-address|listen-metrics-urls' /etc/kubernetes/manifests/*.y
 
 ```text
 apps/gitops-demo/              # Argo CD Application이 바라보는 경로
-├── deployment.yaml            # nginx ×3 · topologySpread · GHCR(imagePullSecret) · NFS PVC(읽기 전용)
+├── deployment.yaml            # nginx ×3 · topologySpread · NFS PVC(읽기 전용)
+│                              # 🆕 이미지 digest 고정 · probe · resources
 ├── service.yaml               # ClusterIP
-├── ingress.yaml               # web.lab.local → Service
-└── pvc.yaml                   # nfs-csi · 1Gi · RWX
+├── ingress.yaml               # web.lab.local 호스트 라우팅
+├── pvc.yaml                   # nfs-csi · 1Gi · RWX
+├── networkpolicy.yaml         # 🆕 nginx-ingress 네임스페이스의 TCP 80만 허용
+└── pdb.yaml                   # 🆕 maxUnavailable 1
 .github/workflows/
 └── validate-manifests.yml     # yamllint + kubeconform (K8s 1.29.15 strict)
 ```
 
-- `prune`이 켜져 있어 Git의 실수가 그대로 클러스터에 반영된다. 그래서 `apps/` 변경마다 **yamllint**(문법)와 **kubeconform**(1.29.15 스키마)으로 검사한다
-- 외부 의존성은 고정 — Action은 태그 대신 **커밋 SHA**, 내려받는 도구는 **SHA-256** 확인
-- 지금은 main에 바로 커밋해 검사와 sync가 함께 돈다. sync 전에 막으려면 PR + 브랜치 보호가 다음 단계
+- `prune`이 켜져 있어 Git의 실수가 그대로 클러스터에 반영된다. 그래서 main은 브랜치 보호로 막고, 모든 PR에서 **yamllint**(문법)와 **kubeconform**(1.29.15 스키마)을 required check로 돌린다 🆕
+- 외부 의존성은 고정 — Action은 태그 대신 **커밋 SHA**, 내려받는 도구는 **SHA-256**, 앱 이미지는 **digest** 🆕
 
 ## 🔗 관련 저장소
 
