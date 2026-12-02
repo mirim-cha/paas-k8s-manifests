@@ -3,7 +3,7 @@
 > NHN Cloud VM 5대에 **kubeadm 클러스터를 직접 올려** 트래픽부터 모니터링까지 PaaS로 구성하고, **일부러 고장 내며 검증**했습니다.
 > 이 저장소는 **Argo CD가 실제로 동기화하는 GitOps 저장소**이고, main에는 **CI 검사를 통과한 변경만** 들어갑니다.
 
-[![validate-manifests](https://github.com/mirim-cha/paas-k8s-manifests/actions/workflows/validate-manifests.yml/badge.svg)](https://github.com/mirim-cha/paas-k8s-manifests/actions/workflows/validate-manifests.yml) 
+[![validate-manifests](https://github.com/mirim-cha/paas-k8s-manifests/actions/workflows/validate-manifests.yml/badge.svg)](https://github.com/mirim-cha/paas-k8s-manifests/actions/workflows/validate-manifests.yml)
 ![Kubernetes](https://img.shields.io/badge/Kubernetes-1.29.15-326CE5?logo=kubernetes&logoColor=white)
 ![Argo CD](https://img.shields.io/badge/Argo_CD-3.0.23-EF7B4D?logo=argo&logoColor=white)
 ![Calico](https://img.shields.io/badge/Calico-3.27_VXLAN-F7652F)
@@ -24,7 +24,7 @@
 
 ## 🗺️ 아키텍처
 
-![인프라 구성도](architecture.png)
+![PaaS 전체 구성도](overview.png)
 
 - 외부 요청은 HAProxy(L4)가 워커의 고정 NodePort로 넘기고, 호스트별 라우팅은 Ingress(L7)가 맡는다
 - 관리 경로는 Bastion 하나. kubectl, Helm, 노드 SSH 모두 Bastion에서만 쓴다
@@ -198,7 +198,9 @@ sudo grep -n -E 'bind-address|listen-metrics-urls' /etc/kubernetes/manifests/*.y
 - 외부에서 가져오는 것은 고정한다. Action은 커밋 SHA, 도구는 SHA-256, 앱 이미지는 digest 🆕
 
 <details>
-<summary><b>Security Group 인바운드 규칙</b></summary>
+<summary><b>네트워크 구성도와 Security Group 인바운드 규칙</b></summary>
+
+![네트워크와 Security Group 구성도](architecture.png)
 
 | 받는 쪽 VM (붙인 SG) | 포트 | 접속을 허용한 곳 | 용도 |
 |---|---|---|---|
