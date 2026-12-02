@@ -4,10 +4,10 @@ metadata:
   name: web
   namespace: gitops-demo
 spec:
-  replicas: 3
+  replica: 3
   selector:
     matchLabels:
-                        app: web
+      app: web
   template:
     metadata:
       labels:
