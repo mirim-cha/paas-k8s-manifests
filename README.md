@@ -17,7 +17,7 @@ NHN Cloud VM 5대에 kubeadm으로 클러스터를 직접 구축하고, 그 위�
 
 ## ✨ 핵심
 
-- **장애를 계층별로 측정**: worker 1대를 끄고 1초 간격으로 기록해, HAProxy는 수 초, Node는 약 40초 뒤에 장애를 알아챈 것을 확인했습니다
+- **worker 장애 시 200 유지 실험**: Ingress Controller를 노드당 1개로 두고 worker 1대를 중지했습니다. 중지 직후 약 36~47초는 요청이 실패했고, Node가 NotReady로 바뀐 뒤부터 200을 유지했습니다. 원인(NotReady 전까지 죽은 Endpoint로 전달)과 개선안을 한계에 정리했습니다
 - **검사를 통과한 것만 클러스터로** 🆕: PR마다 yamllint와 kubeconform을 필수 검사로 돌리고, 오타가 있는 PR은 merge 단계에서 막혀 클러스터에 닿지 않았습니다
 - **진입점과 권한 최소화**: 외부 진입점 두 곳(HAProxy, Bastion)은 관리자 IP만 허용하고, 역할별 Security Group, 읽기 전용 Deploy Key, pull 전용 토큰을 썼습니다
 
@@ -35,7 +35,7 @@ NHN Cloud VM 5대에 kubeadm으로 클러스터를 직접 구축하고, 그 위�
 
 영역마다 정상 흐름을 확인했고, worker 중지, GHCR 인증 제거, NFS 서버 중지, 잘못된 매니페스트 PR로 장애를 일부러 일으켜 동작을 검증했습니다.
 
-**한계**: PaaS의 TLS 미적용, 지원 종료 버전(Kubernetes 1.29, Argo CD 3.0, Calico 3.27), 단일 장애점(Ingress Controller, LB VM, NFS)이 남아 있습니다. cert-manager 기반 TLS, 마이너 버전 단계별 업그레이드, 이중화를 다음 단계로 정리했습니다.
+**한계**: 노드 장애 감지 지연(worker 중지 시 요청 실패 약 36~47초), PaaS의 TLS 미적용, 지원 종료 버전(Kubernetes 1.29, Argo CD 3.0, Calico 3.27), 단일 장애점(LB VM, NFS와 Bastion 겸용)이 남아 있습니다. externalTrafficPolicy Local과 노드마다 Controller(DaemonSet), cert-manager 기반 TLS, 마이너 버전 단계별 업그레이드, 이중화를 다음 단계로 정리했습니다.
 
 ## 🔗 관련 저장소
 
