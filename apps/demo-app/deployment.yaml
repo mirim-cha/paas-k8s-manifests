@@ -25,7 +25,7 @@ spec:
       - name: ghcr-pull
       containers:
       - name: app
-        image: ghcr.io/mirim-cha/paas-demo-app@sha256:20e8a760b78c5bad584626f040777878163de3356ea2ddebab2ea2933a48e71f
+        image: ghcr.io/mirim-cha/paas-demo-app:sha-215ca05@sha256:df8b0ae8f1b9144ecfa7394c3312ad784b2a851951e8c2a50c10ec14bb8e9796
         ports:
         - containerPort: 8000
         resources:
