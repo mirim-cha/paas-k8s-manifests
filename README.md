@@ -1,43 +1,74 @@
-# ☸️ Kubernetes PaaS on NHN Cloud
+# paas-k8s-manifests
 
-NHN Cloud VM 5대에 kubeadm으로 클러스터를 직접 구축하고, 그 위에 트래픽, GitOps, 레지스트리, 스토리지, 모니터링을 올린 PaaS입니다.
-이 저장소는 **Argo CD가 실제로 동기화하는 GitOps 저장소**이고, main에는 **CI 검사를 통과한 변경만** 들어갑니다.
+NHN Cloud VM 위 kubeadm 클러스터(v1.29.15)의 앱 매니페스트 저장소입니다.
+Argo CD가 `main` 브랜치를 클러스터에 자동 동기화하고, `main`에는 CI 검사를 통과한 PR만 들어갑니다.
 
 [![validate-manifests](https://github.com/mirim-cha/paas-k8s-manifests/actions/workflows/validate-manifests.yml/badge.svg)](https://github.com/mirim-cha/paas-k8s-manifests/actions/workflows/validate-manifests.yml)
 ![Kubernetes](https://img.shields.io/badge/Kubernetes-1.29.15-326CE5?logo=kubernetes&logoColor=white)
 ![Argo CD](https://img.shields.io/badge/Argo_CD-3.0.23-EF7B4D?logo=argo&logoColor=white)
-![Prometheus](https://img.shields.io/badge/Prometheus-Grafana-E6522C?logo=prometheus&logoColor=white)
 
 ![PaaS 전체 구성도](overview.png)
 
-| | |
-|---|---|
-| **기간** | 2026.11 구축, 2026.12 보완 (🆕) |
-| **역할** | 단독 수행 (AI의 단계별 안내를 받고, 모든 명령은 직접 실행해 출력으로 확인) |
+## 1. 구조
 
-## ✨ 핵심
+```text
+.github/workflows/
+  validate-manifests.yml    # CI workflow: PR마다 YAML 문법·스키마 검사
+apps/
+  gitops-demo/              # 앱 web (namespace gitops-demo): nginx + NFS 콘텐츠
+    deployment.yaml  service.yaml  ingress.yaml
+    pvc.yaml  networkpolicy.yaml  pdb.yaml
+  demo-app/                 # 앱 demo-app (namespace demo-app): Flask
+    deployment.yaml  service.yaml  ingress.yaml
+```
 
-- **worker 장애 시 200 유지 실험**: Ingress Controller를 노드당 1개로 두고 worker 1대를 중지했습니다. 중지 직후 약 36~47초는 요청이 실패했고, Node가 NotReady로 바뀐 뒤부터 200을 유지했습니다. 원인(NotReady 전까지 죽은 Endpoint로 전달)과 개선안을 한계에 정리했습니다
-- **검사를 통과한 것만 클러스터로** 🆕: PR마다 yamllint와 kubeconform을 필수 검사로 돌리고, 오타가 있는 PR은 merge 단계에서 막혀 클러스터에 닿지 않았습니다
-- **진입점과 권한 최소화**: 외부 진입점 두 곳(HAProxy, Bastion)은 관리자 IP만 허용하고, 역할별 Security Group, 읽기 전용 Deploy Key, pull 전용 토큰을 썼습니다
+## 2. 배포 흐름
 
-## 🧱 구성
+```text
+PR → CI(validate-manifests.yml) 통과 필수 → merge → Argo CD가 main을 pull → 클러스터 반영
+```
 
-| 영역 | 구성 |
-|---|---|
-| Traffic | HAProxy L4가 워커의 고정 NodePort로 전달하고, F5 NGINX Ingress가 호스트별로 라우팅 |
-| GitOps | Argo CD auto sync(prune, selfHeal), 읽기 전용 Deploy Key |
-| CI 🆕 | 브랜치 보호, PR 필수 검사(yamllint, kubeconform 1.29.15 strict) |
-| Registry | GHCR private, pull 전용 토큰, 이미지 digest 고정 🆕 |
-| Storage | Bastion의 NFS와 csi-driver-nfs로 PVC 동적 프로비저닝(RWX) |
-| Monitoring | kube-prometheus-stack, Alertmanager의 Slack 알림 |
-| Workload 🆕 | gitops-demo 앱에 Probe, Resources, PDB, NetworkPolicy |
+- demo-app 이미지: [paas-demo-app](https://github.com/mirim-cha/paas-demo-app) 저장소의 CI가 image digest를 바꾸는 PR을 자동 생성
+- 클러스터에서 kubectl로 직접 바꾼 값: Argo CD selfHeal이 Git 값으로 복구
 
-영역마다 정상 흐름을 확인했고, worker 중지, GHCR 인증 제거, NFS 서버 중지, 잘못된 매니페스트 PR로 장애를 일부러 일으켜 동작을 검증했습니다.
+## 3. CI (validate-manifests.yml)
 
-**한계**: 노드 장애 감지 지연(worker 중지 시 요청 실패 약 36~47초), PaaS의 TLS 미적용, 지원 종료 버전(Kubernetes 1.29, Argo CD 3.0, Calico 3.27), 단일 장애점(LB VM, NFS와 Bastion 겸용)이 남아 있습니다. externalTrafficPolicy Local과 노드마다 Controller(DaemonSet), cert-manager 기반 TLS, 마이너 버전 단계별 업그레이드, 이중화를 다음 단계로 정리했습니다.
+- yamllint (`relaxed` 규칙): YAML 문법
+- kubeconform (`-strict`, Kubernetes 1.29.15 스키마): 없는 필드도 실패 처리
+- 모든 PR에서 실행, 권한은 `contents: read`
+- checkout action은 커밋 SHA로 고정, kubeconform 바이너리는 sha256 확인 후 실행
+- `main` 브랜치 보호: PR 필수 · required check `validate`(이 workflow의 job) · 관리자 우회 금지
 
-## 🔗 관련 저장소
+## 4. 구성 이유
 
-- [iaas-nhncloud-web-db](https://github.com/mirim-cha/iaas-nhncloud-web-db): NHN Cloud IaaS에서 HAProxy(TLS 종료), WEB, DB를 분리 구축
-- [k8s-cluster-ops](https://github.com/mirim-cha/k8s-cluster-ops): 이 PaaS 이전 단계로, VMware VM에서 kubeadm 구축과 장애 재현 실습
+| 영역 | 왜? | 답 |
+|---|---|---|
+| GitOps | Git(GitHub)을 기준으로 | 변경 기록·PR 검토·커밋 되돌리기로 롤백. 코드·CI·이미지 저장소(GHCR, GitHub Container Registry)가 한곳 |
+| | Argo CD (pull 방식) | GitHub에 kubeconfig 없음, API 서버(6443) 외부 미개방. 읽기 전용 Deploy Key로 읽기만 |
+| | PR 필수 검사 | 자동 동기화라 main = 클러스터. 깨진 YAML은 merge 전에 차단 |
+| 트래픽 | Service | 바뀌는 Pod IP를 고정 이름으로 묶고, ready Pod 목록(EndpointSlice)을 자동 관리 |
+| | Ingress (IngressClass `nginx` = F5 NGINX Ingress Controller) | 모든 도메인이 외부 LB(HAProxy) 하나로 들어와 Host로 분기. 커뮤니티 ingress-nginx는 은퇴 |
+| | NetworkPolicy | web Pod는 Ingress Controller의 namespace(`nginx-ingress`)에서 오는 TCP 80만 허용. CNI(Calico)가 적용 |
+| 배치 | topologySpreadConstraints (`nodeTaintsPolicy: Honor`) | 워커 2대에 2:1 분산. taint 있는 master를 계산에서 빼야 3번째 Pod가 Pending 안 됨 |
+| | PodDisruptionBudget (`maxUnavailable: 1`) | drain 때 한 번에 1개만 내려감 |
+| 헬스체크 | web: readiness `httpGet`, liveness `tcpSocket` | 콘텐츠 확인은 readiness(실패 시 EndpointSlice에서 빠져 트래픽만 제외). liveness는 프로세스만 확인 → NFS 장애 때 재시작 반복 방지 |
+| | readiness 5s 주기, liveness 10s 후 시작 | 문제 Pod는 빨리 빼고, 기동 중 오판으로 재시작하지 않게 |
+| 이미지 | image를 digest로 고정 | 태그는 재사용 가능 → 내용 해시로 같은 이미지 보장 |
+| | imagePullSecret `ghcr-pull` | GHCR 이미지가 private. `read:packages` 토큰으로 클러스터에서 만든 Secret |
+| 자원 | CPU limit 없음 | CPU throttling 방지. 메모리 limit으로 노드 보호 |
+| 스토리지 | PVC `web-content`: RWX, StorageClass `nfs-csi` | 두 노드의 web Pod 3개가 같은 콘텐츠 공유 |
+| | 콘텐츠 볼륨 `readOnly` 마운트 | nginx는 읽기만. 콘텐츠는 NFS에서 수정 → 재배포 없이 반영 |
+
+## 5. 클러스터에서 따로 관리하는 것
+
+- Secret `ghcr-pull`
+- IngressClass `nginx` (F5 NGINX Ingress Controller Helm 설치 시 생성)
+- StorageClass `nfs-csi` (csi-driver-nfs, 기본 StorageClass)
+- Argo CD Application (이 저장소의 경로 → namespace 동기화 설정)
+- 모니터링 kube-prometheus-stack (Helm)
+
+## 6. 관련 저장소
+
+- [paas-demo-app](https://github.com/mirim-cha/paas-demo-app): demo-app 코드와 CI
+- [iaas-nhncloud-web-db](https://github.com/mirim-cha/iaas-nhncloud-web-db): NHN Cloud IaaS (HAProxy TLS 종료, WEB, DB)
+- [k8s-cluster-ops](https://github.com/mirim-cha/k8s-cluster-ops): VMware VM에서 kubeadm 구축과 장애 재현
